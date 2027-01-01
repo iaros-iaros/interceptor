@@ -56,4 +56,4 @@ Measured before choosing the fix, with the launcher's own flags on an idle `abou
 ### Wrap-up
 
 - [x] Update the check count in `README.md` (*Tests*).
-- [ ] Full suite once more (113/113), then open the pull request.
+- [x] Full suite once more (113/113), then open the pull request (#7).
