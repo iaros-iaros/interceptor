@@ -930,7 +930,7 @@ Also:
 
 ```bash
 .venv/bin/python spike/spike.py --chrome --net    # browser + network reality   4/4
-.venv/bin/python spike/check.py                   # units + end-to-end      108/108
+.venv/bin/python spike/check.py                   # units + end-to-end      113/113
 ```
 
 Both are safe to run while a real instance is up — separate ports (`18xxx`/`19000`), their
@@ -984,7 +984,12 @@ more than a couple of flows alive at once, and the event loop running meanwhile;
 **replacement containing the separator** without changing the rule; and a **URL regex
 meaning what it says** — `(1|2)`, `\.`, `$` — in rules and faults alike.
 
-Six units also run shipped frontend functions under `node`: the row menu's host pattern
+And from a second review: a **cookie flag read from the attributes**, not from the
+cookie's name or value; a **request nobody answered** still getting its findings;
+**`body.get`, `frames.get` and `export` answering for a flow the store has dropped**;
+and **Google sign-in captured** while Chrome's own account poll stays hidden.
+
+Seven units also run shipped frontend functions under `node`: the row menu's host pattern
 from `ui/menu.js` (built in JS, then matched in Python exactly as the addon does), the
 rule form's compose/parse pair from `ui/rules.js` (every spec it generates is fed to mitmproxy's real
 `parse_modify_spec`), the row filter and the row sync from `ui/table.js` (text, regex,
@@ -993,7 +998,9 @@ which is what lost clicks under traffic), the editor's pretty-printer from `ui/u
 (headers byte-identical, non-JSON and CRLF bodies untouched, and a blank line inside a
 body never mistaken for the header separator), and the repeater's burst clamp from
 `ui/detail.js` (negatives, blanks, junk and absurd numbers all landing somewhere sane, and
-a count that can never clamp to zero — a Send that sends nothing reads as broken).
+a count that can never clamp to zero — a Send that sends nothing reads as broken). The
+seventh is the bridge's message handler from `ui/transport.js`: a flow the server reports
+gone is forgotten, and one that an error merely names is not.
 
 **In a real browser:** `check.py` also launches headless Chrome against the live
 instance and drives it over the DevTools protocol — the page loads under its CSP, the

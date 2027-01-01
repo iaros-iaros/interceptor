@@ -14,9 +14,9 @@
 
 **Files:** `addon/findings.py` (cookie loop in `_passive`), `spike/check.py`.
 
-- [ ] Failing check `units_cookie_flags`: the two cookies above, and `secure_session=abc`, each raise all three codes; `SECURE; HTTPONLY; SameSite=Lax` and an unspaced `;Secure;HttpOnly;SameSite=None` raise none.
-- [ ] Fix: split on `;`, take the name from the first part and the flags from the attribute names after it, lower-cased.
-- [ ] Suite green, commit `fix: a cookie flag is read from the attributes, not the whole cookie`.
+- [x] Failing check `units_cookie_flags`: the two cookies above, and `secure_session=abc`, each raise all three codes; `SECURE; HTTPONLY; SameSite=Lax` and an unspaced `;Secure;HttpOnly;SameSite=None` raise none.
+- [x] Fix: split on `;`, take the name from the first part and the flags from the attribute names after it, lower-cased.
+- [x] Suite green, commit `fix: a cookie flag is read from the attributes, not the whole cookie`.
 
 ### Task 2: A request nobody answered still gets its findings
 
@@ -24,9 +24,9 @@
 
 **Files:** `addon/interceptor.py` (`_note_findings`, `error`), `spike/check.py`, `README.md`.
 
-- [ ] Failing check `units_findings_unanswered`: a flow with an error and no response, carrying `?access_token=`, is tagged `secret-in-url`, listed by `findings.get`, and pushed with the tag; a flow that was answered and then errors keeps exactly the findings it had.
-- [ ] Fix: drop the `response is None` guard, call `_note_findings` from `error()` before `_remember`.
-- [ ] Suite green, commit `fix: a request nobody answered still gets its findings`.
+- [x] Failing check `units_findings_unanswered`: a flow with an error and no response, carrying `?access_token=`, is tagged `secret-in-url`, listed by `findings.get`, and pushed with the tag; a flow that was answered and then errors keeps exactly the findings it had.
+- [x] Fix: drop the `response is None` guard, call `_note_findings` from `error()` before `_remember`.
+- [x] Suite green, commit `fix: a request nobody answered still gets its findings`.
 
 ### Task 3: A command about a missing flow gets an answer
 
@@ -34,10 +34,10 @@
 
 **Files:** `addon/interceptor.py` (`_stored`, `_on_message`, `_export`), `ui/transport.js`, `spike/check.py`, `AGENT-API.md`.
 
-- [ ] Failing checks: `units_missing_flow` — `body.get`, `frames.get` and `export` for an unknown id each push one `error` with that `id` and `gone: true`; `frames.get` on a stored flow without frames pushes `frames: []`; a stored flow still gets its `body`. `units_gone_row` (node, shipped `handle` from `ui/transport.js`) — an `error` with `gone` forgets that flow and drops it from the search results; an `error` without it forgets nothing.
-- [ ] Fix: one `_stored(fid)` helper that answers for the missing case, used by the three commands; the UI forgets the row.
-- [ ] `AGENT-API.md`: the `error` row and a line under *Reading traffic*.
-- [ ] Suite green, commit `fix: a command about a flow the store has dropped gets an answer`.
+- [x] Failing checks: `units_missing_flow` — `body.get`, `frames.get` and `export` for an unknown id each push one `error` with that `id` and `gone: true`; `frames.get` on a stored flow without frames pushes `frames: []`; a stored flow still gets its `body`. `units_gone_row` (node, shipped `handle` from `ui/transport.js`) — an `error` with `gone` forgets that flow and drops it from the search results; an `error` without it forgets nothing.
+- [x] Fix: one `_stored(fid)` helper that answers for the missing case, used by the three commands; the UI forgets the row.
+- [x] `AGENT-API.md`: the `error` row and a line under *Reading traffic*.
+- [x] Suite green, commit `fix: a command about a flow the store has dropped gets an answer`.
 
 ### Task 4: Google sign-in is captured; only Chrome's own account poll is noise
 
@@ -47,13 +47,13 @@ Measured before choosing the fix, with the launcher's own flags on an idle `abou
 
 **Files:** `addon/interceptor.py` (`NOISE_DOMAINS`, `NOISE_URLS`, `NOISE_FILTER`), `spike/check.py`, `README.md`.
 
-- [ ] Failing check `units_google_signin`: OAuth and sign-in URLs on `accounts.google.com` are not noise and match the composed Intercept filter; Chrome's poll is noise and does not; `ListAccounts?source=ogb` (Google's own pages) is not noise; the other noise hosts are unchanged.
-- [ ] Fix: remove the host from `NOISE_DOMAINS`, add `NOISE_URLS`, and make the filter `!(~d "…" | ~u "…")`. Backslashes in the quoted URL regex are doubled — a quoted filter argument drops one level.
-- [ ] Suite green, commit `fix: Google sign-in is captured; only Chrome's own account poll is noise`.
+- [x] Failing check `units_google_signin`: OAuth and sign-in URLs on `accounts.google.com` are not noise and match the composed Intercept filter; Chrome's poll is noise and does not; `ListAccounts?source=ogb` (Google's own pages) is not noise; the other noise hosts are unchanged.
+- [x] Fix: remove the host from `NOISE_DOMAINS`, add `NOISE_URLS`, and make the filter `!(~d "…" | ~u "…")`. Backslashes in the quoted URL regex are doubled — a quoted filter argument drops one level.
+- [x] Suite green, commit `fix: Google sign-in is captured; only Chrome's own account poll is noise`.
 
 ---
 
 ### Wrap-up
 
-- [ ] Update the check count in `README.md` (*Tests*).
-- [ ] Full suite once more, then open the pull request.
+- [x] Update the check count in `README.md` (*Tests*).
+- [ ] Full suite once more (113/113), then open the pull request.

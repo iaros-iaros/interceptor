@@ -6,15 +6,15 @@ Order: bugs, then features, then hardening. Load testing comes last, in its own 
 
 - Write the failing check in `spike/check.py` first, then the fix.
 - A protocol change touches `addon/`, `ui/` and `AGENT-API.md` together.
-- Run `.venv/bin/python spike/check.py` before a step counts as done (108/108 today).
+- Run `.venv/bin/python spike/check.py` before a step counts as done (113/113 after phase 1).
 - One commit per step, one branch and pull request per phase.
 
-## Phase 1 — Bugs (1 session)
+## Phase 1 — Bugs (done — [task plan](2027-01-01-upgrade-phase-1-bugs.md))
 
 1. Cookie flags: read the attributes after the first `;`, not the whole cookie — `addon/findings.py:145`. Today `sid=insecure123` is not flagged.
 2. Findings on failed requests: also run the checks when a request gets no response — `addon/interceptor.py:858`.
 3. Missing flow gets an answer: `body.get` and `frames.get` reply `error` with the id, so the pane stops showing "Loading…" — `addon/interceptor.py:1292`.
-4. Google sign-in visible: take `accounts.google.com` off the noise list — `addon/interceptor.py:73`. Confirm with launched Chrome that the table stays quiet.
+4. Google sign-in visible: take `accounts.google.com` off the noise list — `addon/interceptor.py:73`. Launched Chrome sends that host one poll per launch, so that poll alone stays hidden, by URL.
 
 ## Phase 2 — Security features (3 sessions)
 
