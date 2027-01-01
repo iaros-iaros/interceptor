@@ -1239,6 +1239,18 @@ class Interceptor:
             logging.warning(f"interceptor: {message}")
         return False
 
+    def _stored(self, fid: str | None) -> http.HTTPFlow | None:
+        """The flow a command names, or None once the asker has been told it is gone.
+
+        The table can still list a row the store has evicted. A command about one
+        used to get no answer at all: the pane sat on "Loading…" and a script
+        waited out its own timeout. `gone` is what lets the UI drop that row."""
+        flow = self.store.get(fid)
+        if flow is None:
+            self.bridge.push("error", message="that flow is no longer in the store",
+                             id=fid, gone=True)
+        return flow
+
     def _push_state(self) -> None:
         if not self.bridge:
             return
@@ -1297,7 +1309,7 @@ class Interceptor:
             for fid in list(self.paused):
                 self._resume(fid, drop=drop)
         elif kind == "body.get":
-            flow = self.store.get(msg.get("id"))
+            flow = self._stored(msg.get("id"))
             which = msg.get("which", "request")
             if flow is not None:
                 self.bridge.push("body", id=flow.id, which=which,
@@ -1306,10 +1318,12 @@ class Interceptor:
             # Frame history otherwise exists only in whatever live pushes a client
             # happened to be connected for, so a reload showed "no frames" next to
             # a flow labelled "ws (4)". The server has the whole list; serve it.
-            flow = self.store.get(msg.get("id"))
-            if isinstance(flow, http.HTTPFlow) and flow.websocket:
+            flow = self._stored(msg.get("id"))
+            if flow is not None:
+                # No frames -- a handshake still in flight, a plain request -- is an
+                # empty list. Silence left a script waiting for an answer.
                 out = []
-                for seq, fm in enumerate(flow.websocket.messages):
+                for seq, fm in enumerate(flow.websocket.messages if flow.websocket else ()):
                     rendered, binary, truncated = _frame_view(fm.content)
                     out.append({
                         "seq": seq, "from_client": fm.from_client,
@@ -1491,9 +1505,8 @@ class Interceptor:
         pasting it into a terminal or a ticket, and a path to open first would be
         one step more than the thing is worth.
         """
-        flow = self.store.get(fid)
+        flow = self._stored(fid)
         if flow is None:
-            self.bridge.push("error", message="that flow is no longer in the store")
             return
         try:
             text = export_text(flow, fmt)

@@ -5,7 +5,7 @@ import { refresh } from "./bus.js";
 import { copy, note, setConn, $ } from "./util.js";
 import {
   details, drafts, flows, frames, framesLoaded, getFlow, held, searchFlows,
-  forgetAll, trim, ui,
+  forget, forgetAll, trim, ui,
 } from "./state.js";
 
 const RENDER_MS = 100; // ~10fps; the bridge already batches at 50ms
@@ -164,6 +164,13 @@ function handle(m) {
     case "error":
       note(m.message);
       if (/scope|filter/i.test(m.message)) $("#scope").classList.add("bad");
+      // The store evicted a flow this tab still listed. Drop the row, rather than
+      // keep a ghost whose pane can never load. `gone`, not `id`: a rejected edit
+      // names its flow too, and that one must stay.
+      if (m.gone) {
+        forget(m.id);
+        searchFlows.delete(m.id);
+      }
       break;
   }
 }

@@ -3348,6 +3348,83 @@ async def units_findings_unanswered() -> None:
           "; ".join(notes) or "tagged, pushed and listed; an answered flow keeps its own")
 
 
+async def units_missing_flow() -> None:
+    """A command about a flow the store no longer holds used to get no answer at
+    all: the pane sat on "Loading…" and a script waited out its own timeout. The
+    table can list a row the store has since evicted, so at the cap this is the
+    ordinary case, not an exotic one."""
+    import interceptor as I
+    from mitmproxy.test import taddons, tflow
+
+    addon = I.Interceptor()
+    notes = []
+    with taddons.context(addon) as tctx:
+        tctx.configure(addon, hide_noise=False)
+        addon.bridge = _Collect()
+
+        async def asked(**msg):
+            addon.bridge.sent.clear()
+            await addon._on_message(msg)
+            return list(addon.bridge.sent)
+
+        for msg in ({"type": "body.get", "id": "nope", "which": "request"},
+                    {"type": "frames.get", "id": "nope"},
+                    {"type": "export", "id": "nope", "format": "curl"}):
+            got = await asked(**msg)
+            if [(m["type"], m.get("id"), m.get("gone")) for m in got] != [("error", "nope", True)]:
+                notes.append(f"{msg['type']} on a missing flow pushed {got}")
+
+        kept = tflow.tflow(resp=True)       # stored, and not a socket
+        addon._remember(kept)
+        got = await asked(type="frames.get", id=kept.id)
+        if got != [{"type": "frames", "id": kept.id, "frames": []}]:
+            notes.append(f"frames.get on a flow without frames pushed {got}")
+        got = await asked(type="body.get", id=kept.id, which="request")
+        if [m["type"] for m in got] != ["body"] or not got[0]["detail"]:
+            notes.append(f"body.get on a stored flow pushed {[m['type'] for m in got]}")
+        addon.store.close()
+    check("a command about a flow the store has dropped gets an answer", not notes,
+          "; ".join(notes)
+          or "body.get, frames.get and export say it is gone; no frames is an empty list")
+
+
+def units_gone_row() -> None:
+    """The other half of units_missing_flow: when the server says a flow is gone,
+    the UI drops it -- the row, its pane, its place in the search results -- rather
+    than keeping a ghost that answers every click with "Loading…". An error that
+    merely names a flow (a rejected edit) must not cost that flow its row."""
+    harness = r"""
+      import { readFileSync } from "node:fs";
+      const src = readFileSync("ui/transport.js", "utf8");
+      const i = src.indexOf("function handle(");
+      if (i < 0) throw new Error("missing handle");
+      let depth = 0, end = -1;
+      for (let k = src.indexOf("{", i); k < src.length; k++) {
+        if (src[k] === "{") depth++;
+        else if (src[k] === "}" && --depth === 0) { end = k + 1; break; }
+      }
+      const forgotten = [], notes = [];
+      const searchFlows = new Map([["a", {}], ["b", {}]]);
+      const handle = new Function("forget", "searchFlows", "note", "$",
+        src.slice(i, end) + "; return handle;")(
+        (id) => forgotten.push(id), searchFlows, (m) => notes.push(m),
+        () => ({ classList: { add() {} } }));
+      handle({ type: "error", message: "that flow is no longer in the store", id: "a", gone: true });
+      handle({ type: "error", message: "edit rejected: line 2 is not a header", id: "b" });
+      console.log(JSON.stringify({ forgotten, left: [...searchFlows.keys()], notes: notes.length }));
+    """
+    out = subprocess.run(["node", "--input-type=module", "-e", harness], cwd=ROOT,
+                         capture_output=True, text=True, timeout=60)
+    if out.returncode != 0:
+        return check("the UI drops a row the store no longer holds", False,
+                     f"node failed: {out.stderr.strip()[:200]}")
+    got = json.loads(out.stdout)
+    ok = got == {"forgotten": ["a"], "left": ["b"], "notes": 2}
+    check("the UI drops a row the store no longer holds", ok,
+          "gone: forgotten and out of the search results; a rejected edit keeps its flow"
+          if ok else str(got))
+
+
 async def units_clear_keeps_held() -> None:
     """Clear empties the table. A flow still held is still waiting on a decision,
     so it cannot go with the table: wiping it from the store left a queue entry
@@ -3842,6 +3919,8 @@ async def main() -> int:
     units_edited_tag()
     await units_annotations()
     await units_clear_keeps_held()
+    await units_missing_flow()
+    units_gone_row()
     await units_reply_routing()
     await units_har_stream()
     await units_har_import()

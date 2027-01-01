@@ -262,6 +262,12 @@ other than the line endings.
 call `body.get` for the flow you care about. Held flows are the exception: `flow.paused`
 already includes `detail`, so no round trip is needed to edit one.
 
+**A flow can be gone by the time you ask.** The store evicts its oldest flows at the cap,
+so an id from an old `snapshot` or `flow` push may no longer resolve. `body.get`,
+`frames.get` and `export` then answer with an `error` carrying that `id` and
+`gone: true` — wait for the reply **or** that `error`, never for the reply alone.
+`frames.get` on a flow that has no frames answers `frames` with an empty list.
+
 `search` is a substring scan over URL, headers and both bodies, capped at 2000 results.
 It is the only way to ask "which response carried this token".
 
@@ -435,7 +441,7 @@ token-gated, so serving a capture there would publish it to any page the user ha
 | `diff` | Reply to `diff` | `a`, `b`, `which`, `text` |
 | `findings` | Reply to `findings.get` | `items` |
 | `har` / `saved` / `loaded` / `sessions` / `cleared` | their commands | `name`, `bytes`, `flows`, `items`, `dir` |
-| `error` | Anything rejected | `message`, sometimes `id` |
+| `error` | Anything rejected | `message`, sometimes `id`; `gone: true` when the flow that `id` names is no longer in the store |
 
 **Who receives what.** Replies — `snapshot`, `body`, `frames`, `results`, `export`,
 `sessions`, `saved`, `har`, `diff`, `findings` and `error` — go only to the client whose command caused
