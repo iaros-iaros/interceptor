@@ -70,10 +70,17 @@ NOISE_DOMAINS = (
     r"safebrowsing\.googleapis\.com|sb-ssl\.google\.com|"
     r"optimizationguide-pa\.googleapis\.com|content-autofill\.googleapis\.com|"
     r"update\.googleapis\.com|play\.googleapis\.com|"
-    r"accounts\.google\.com|.*\.doubleclick\.net"
+    r".*\.doubleclick\.net"
 )
-# Quoted so the regex's own parentheses are not read as filter grouping.
-NOISE_FILTER = f'!~d "{NOISE_DOMAINS}"'
+# accounts.google.com is not on that list, and must not go back on it: the host
+# serves "Sign in with Google", which is the application under test whenever an app
+# offers it. Chrome's own traffic to it is one poll per launch -- measured on an idle
+# about:blank with the launcher's flags -- so that poll alone is noise, by its URL.
+# The backslashes are doubled because a quoted filter argument drops one level;
+# single, `\.` arrives as `.` and a lookalike host matches too.
+NOISE_URLS = r"^https://accounts\\.google\\.com/ListAccounts\\?.*source=ChromiumBrowser"
+# Quoted so the regexes' own parentheses are not read as filter grouping.
+NOISE_FILTER = f'!(~d "{NOISE_DOMAINS}" | ~u "{NOISE_URLS}")'
 
 # Bodies past this are streamed, which means they are never buffered and cannot
 # be edited. The UI labels them so non-editability is never a silent surprise.

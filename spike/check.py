@@ -3425,6 +3425,50 @@ def units_gone_row() -> None:
           if ok else str(got))
 
 
+def units_google_signin() -> None:
+    """`accounts.google.com` serves "Sign in with Google", which is the application
+    under test whenever an app offers it. The whole host was on the noise list, so
+    with Hide noise on -- the default -- that flow was neither stored nor stoppable.
+    Chrome's own traffic to the host is one poll per launch (measured on an idle
+    about:blank with the launcher's flags), and only that stays hidden."""
+    import interceptor as I
+    from mitmproxy import flowfilter
+    from mitmproxy.test import taddons, tflow
+
+    def mk(url, method):
+        f = tflow.tflow()
+        f.request.url = url
+        f.request.method = method
+        f.request.headers["Host"] = f.request.host
+        return f
+
+    poll = ("https://accounts.google.com/ListAccounts"
+            "?gpsia=1&source=ChromiumBrowser&json=standard&laf=b64bin")
+    cases = {   # url -> is it noise?
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id=x&redirect_uri=y": False,
+        "https://accounts.google.com/v3/signin/identifier?continue=z": False,
+        "https://accounts.google.com/ListAccounts?source=ogb": False,   # Google's own pages
+        "https://accounts-google.com/ListAccounts?source=ChromiumBrowser": False,  # a lookalike
+        poll: True,
+        "https://clients2.google.com/time/1/current": True,
+        "https://fonts.gstatic.com/s/x.woff2": True,
+    }
+    addon = I.Interceptor()
+    notes = []
+    with taddons.context(addon) as tctx:
+        tctx.configure(addon, hide_noise=True)
+        stops = flowfilter.parse(addon._compose())      # what Intercept would hold
+        for url, want_noise in cases.items():
+            f = mk(url, "POST" if url == poll else "GET")
+            if addon._is_noise(f) is not want_noise:
+                notes.append(f"{'shown' if want_noise else 'hidden'}: {url}")
+            if bool(stops(f)) is want_noise:
+                notes.append(f"{'stoppable' if want_noise else 'not stoppable'}: {url}")
+        addon.store.close()
+    check("Google sign-in is captured; only Chrome's own account poll is noise", not notes,
+          "; ".join(notes) or f"{len(cases)} URLs: sign-in shown and stoppable, the poll hidden")
+
+
 async def units_clear_keeps_held() -> None:
     """Clear empties the table. A flow still held is still waiting on a decision,
     so it cannot go with the table: wiping it from the store left a queue entry
@@ -3897,6 +3941,7 @@ async def main() -> int:
     await units_host_predicate()
     units_scope_atoms()
     units_scope_chips()
+    units_google_signin()
     units_repeat_burst()
     units_payloads()
     await units_replay_label()
