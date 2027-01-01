@@ -648,6 +648,9 @@ credentials; a JWT with `alg:none`; a credential-looking query parameter in the 
 HTTP Basic auth, or any credential sent over plain `http`; a `Server`/`X-Powered-By`
 version banner; and an auto-generated directory listing.
 
+A request that never got an answer — refused, timed out, dropped — is still read for what
+the request itself gives away: a token in its URL, Basic auth, credentials over plain `http`.
+
 **Each finding is reported once.** The key is the thing at fault — the host for a missing
 header, the specific cookie for a cookie flag — so the same smell on all 300 flows of a
 page load is surfaced on the first and not repeated on the rest. A genuinely new one (a

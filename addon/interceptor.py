@@ -859,8 +859,12 @@ class Interceptor:
         """Tag a flow with the passive smells seen on it for the first time. Set
         before _remember, so the stored summary carries them. Skipped for noise,
         off-list and our own faulted responses -- a finding on a reply we
-        synthesised is noise about ourselves."""
-        if (not isinstance(flow, http.HTTPFlow) or flow.response is None
+        synthesised is noise about ourselves.
+
+        A flow with no response is read too, from the error hook: a request that
+        was refused, timed out or dropped still put a token in its URL. Running
+        again on a flow already read is harmless -- nothing on it is new."""
+        if (not isinstance(flow, http.HTTPFlow)
                 or self._is_noise(flow) or self._off_list(flow)
                 or flow.metadata.get("faulted")):
             return
@@ -912,6 +916,9 @@ class Interceptor:
         self.paused.pop(flow.id, None)
         # Its reply is never coming, so a pending arm would outlive the flow.
         self.stop_reply.discard(flow.id)
+        # The response hook is where findings are read, and it never ran for a
+        # request nobody answered.
+        self._note_findings(flow)
         # Re-store it: the error is part of the flow, and this is also the point at
         # which a flow that never got a response becomes safe to persist and drop.
         self._remember(flow)
