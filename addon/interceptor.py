@@ -70,10 +70,17 @@ NOISE_DOMAINS = (
     r"safebrowsing\.googleapis\.com|sb-ssl\.google\.com|"
     r"optimizationguide-pa\.googleapis\.com|content-autofill\.googleapis\.com|"
     r"update\.googleapis\.com|play\.googleapis\.com|"
-    r"accounts\.google\.com|.*\.doubleclick\.net"
+    r".*\.doubleclick\.net"
 )
-# Quoted so the regex's own parentheses are not read as filter grouping.
-NOISE_FILTER = f'!~d "{NOISE_DOMAINS}"'
+# accounts.google.com is not on that list, and must not go back on it: the host
+# serves "Sign in with Google", which is the application under test whenever an app
+# offers it. Chrome's own traffic to it is one poll per launch -- measured on an idle
+# about:blank with the launcher's flags -- so that poll alone is noise, by its URL.
+# The backslashes are doubled because a quoted filter argument drops one level;
+# single, `\.` arrives as `.` and a lookalike host matches too.
+NOISE_URLS = r"^https://accounts\\.google\\.com/ListAccounts\\?.*source=ChromiumBrowser"
+# Quoted so the regexes' own parentheses are not read as filter grouping.
+NOISE_FILTER = f'!(~d "{NOISE_DOMAINS}" | ~u "{NOISE_URLS}")'
 
 # Bodies past this are streamed, which means they are never buffered and cannot
 # be edited. The UI labels them so non-editability is never a silent surprise.
@@ -859,8 +866,12 @@ class Interceptor:
         """Tag a flow with the passive smells seen on it for the first time. Set
         before _remember, so the stored summary carries them. Skipped for noise,
         off-list and our own faulted responses -- a finding on a reply we
-        synthesised is noise about ourselves."""
-        if (not isinstance(flow, http.HTTPFlow) or flow.response is None
+        synthesised is noise about ourselves.
+
+        A flow with no response is read too, from the error hook: a request that
+        was refused, timed out or dropped still put a token in its URL. Running
+        again on a flow already read is harmless -- nothing on it is new."""
+        if (not isinstance(flow, http.HTTPFlow)
                 or self._is_noise(flow) or self._off_list(flow)
                 or flow.metadata.get("faulted")):
             return
@@ -912,6 +923,9 @@ class Interceptor:
         self.paused.pop(flow.id, None)
         # Its reply is never coming, so a pending arm would outlive the flow.
         self.stop_reply.discard(flow.id)
+        # The response hook is where findings are read, and it never ran for a
+        # request nobody answered.
+        self._note_findings(flow)
         # Re-store it: the error is part of the flow, and this is also the point at
         # which a flow that never got a response becomes safe to persist and drop.
         self._remember(flow)
@@ -1232,6 +1246,18 @@ class Interceptor:
             logging.warning(f"interceptor: {message}")
         return False
 
+    def _stored(self, fid: str | None) -> http.HTTPFlow | None:
+        """The flow a command names, or None once the asker has been told it is gone.
+
+        The table can still list a row the store has evicted. A command about one
+        used to get no answer at all: the pane sat on "Loading…" and a script
+        waited out its own timeout. `gone` is what lets the UI drop that row."""
+        flow = self.store.get(fid)
+        if flow is None:
+            self.bridge.push("error", message="that flow is no longer in the store",
+                             id=fid, gone=True)
+        return flow
+
     def _push_state(self) -> None:
         if not self.bridge:
             return
@@ -1290,7 +1316,7 @@ class Interceptor:
             for fid in list(self.paused):
                 self._resume(fid, drop=drop)
         elif kind == "body.get":
-            flow = self.store.get(msg.get("id"))
+            flow = self._stored(msg.get("id"))
             which = msg.get("which", "request")
             if flow is not None:
                 self.bridge.push("body", id=flow.id, which=which,
@@ -1299,10 +1325,12 @@ class Interceptor:
             # Frame history otherwise exists only in whatever live pushes a client
             # happened to be connected for, so a reload showed "no frames" next to
             # a flow labelled "ws (4)". The server has the whole list; serve it.
-            flow = self.store.get(msg.get("id"))
-            if isinstance(flow, http.HTTPFlow) and flow.websocket:
+            flow = self._stored(msg.get("id"))
+            if flow is not None:
+                # No frames -- a handshake still in flight, a plain request -- is an
+                # empty list. Silence left a script waiting for an answer.
                 out = []
-                for seq, fm in enumerate(flow.websocket.messages):
+                for seq, fm in enumerate(flow.websocket.messages if flow.websocket else ()):
                     rendered, binary, truncated = _frame_view(fm.content)
                     out.append({
                         "seq": seq, "from_client": fm.from_client,
@@ -1484,9 +1512,8 @@ class Interceptor:
         pasting it into a terminal or a ticket, and a path to open first would be
         one step more than the thing is worth.
         """
-        flow = self.store.get(fid)
+        flow = self._stored(fid)
         if flow is None:
-            self.bridge.push("error", message="that flow is no longer in the store")
             return
         try:
             text = export_text(flow, fmt)

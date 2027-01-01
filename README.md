@@ -648,6 +648,9 @@ credentials; a JWT with `alg:none`; a credential-looking query parameter in the 
 HTTP Basic auth, or any credential sent over plain `http`; a `Server`/`X-Powered-By`
 version banner; and an auto-generated directory listing.
 
+A request that never got an answer — refused, timed out, dropped — is still read for what
+the request itself gives away: a token in its URL, Basic auth, credentials over plain `http`.
+
 **Each finding is reported once.** The key is the thing at fault — the host for a missing
 header, the specific cookie for a cookie flag — so the same smell on all 300 flows of a
 page load is surfaced on the first and not repeated on the rest. A genuinely new one (a
@@ -786,7 +789,7 @@ Everything else is a `--set` flag after `interceptor`:
 |---|---|---|
 | `ui_host` | `127.0.0.1` | UI bind host. |
 | `store_bytes` | `2GB` | Flow store cap **in bytes of captured traffic**. Bodies dominate, so the cap is bytes, not flow count; oldest flows are evicted and the count is shown in the UI. This caps the **store file**, not memory — see Storage. The file runs about half again larger than the cap (serialisation, index and WAL). |
-| `hide_noise` | `true` | Hide browser background chatter (Google telemetry, safebrowsing, gstatic). Counted and reported, never silently dropped. |
+| `hide_noise` | `true` | Hide browser background chatter (Google telemetry, safebrowsing, gstatic). Counted and reported, never silently dropped. Google sign-in (`accounts.google.com`) is never hidden — only Chrome's own account poll on that host is. |
 | `allow_hosts` | *(empty)* | The **Hosts** list, presettable from the command line: capture only these. Empty captures everything. |
 | `passthrough_hosts` | *(empty)* | The **Don't decrypt** list, also in the Hosts panel: regexes matched against `host:port` (and SNI). A match is tunnelled, never decrypted, and nothing of it is captured — for a certificate-pinned app. Burp's *TLS pass through*. Survives in `config.yaml`. |
 | `ignore_hosts` | *(empty)* | The inverse, and the one thing the Hosts list cannot express: tunnel *these* hosts and capture everything else — mitmproxy's equivalent of Burp's TLS pass through, for a certificate-pinned host that breaks under interception. Command line only; nothing in the UI writes it, so a value set here survives every mode switch. |
@@ -927,7 +930,7 @@ Also:
 
 ```bash
 .venv/bin/python spike/spike.py --chrome --net    # browser + network reality   4/4
-.venv/bin/python spike/check.py                   # units + end-to-end      108/108
+.venv/bin/python spike/check.py                   # units + end-to-end      113/113
 ```
 
 Both are safe to run while a real instance is up — separate ports (`18xxx`/`19000`), their
@@ -981,7 +984,12 @@ more than a couple of flows alive at once, and the event loop running meanwhile;
 **replacement containing the separator** without changing the rule; and a **URL regex
 meaning what it says** — `(1|2)`, `\.`, `$` — in rules and faults alike.
 
-Six units also run shipped frontend functions under `node`: the row menu's host pattern
+And from a second review: a **cookie flag read from the attributes**, not from the
+cookie's name or value; a **request nobody answered** still getting its findings;
+**`body.get`, `frames.get` and `export` answering for a flow the store has dropped**;
+and **Google sign-in captured** while Chrome's own account poll stays hidden.
+
+Seven units also run shipped frontend functions under `node`: the row menu's host pattern
 from `ui/menu.js` (built in JS, then matched in Python exactly as the addon does), the
 rule form's compose/parse pair from `ui/rules.js` (every spec it generates is fed to mitmproxy's real
 `parse_modify_spec`), the row filter and the row sync from `ui/table.js` (text, regex,
@@ -990,7 +998,9 @@ which is what lost clicks under traffic), the editor's pretty-printer from `ui/u
 (headers byte-identical, non-JSON and CRLF bodies untouched, and a blank line inside a
 body never mistaken for the header separator), and the repeater's burst clamp from
 `ui/detail.js` (negatives, blanks, junk and absurd numbers all landing somewhere sane, and
-a count that can never clamp to zero — a Send that sends nothing reads as broken).
+a count that can never clamp to zero — a Send that sends nothing reads as broken). The
+seventh is the bridge's message handler from `ui/transport.js`: a flow the server reports
+gone is forgotten, and one that an error merely names is not.
 
 **In a real browser:** `check.py` also launches headless Chrome against the live
 instance and drives it over the DevTools protocol — the page loads under its CSP, the

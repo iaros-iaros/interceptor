@@ -143,8 +143,13 @@ def _passive(flow: http.HTTPFlow) -> list[tuple[str, str]]:
         out.append(("cors-origin-reflected", host))
 
     for cookie in resp.headers.get_all("set-cookie"):
-        name = cookie.split("=", 1)[0].strip()
-        attrs = cookie.lower()
+        # A flag is an attribute: a name after the first `;`. Looking for "secure"
+        # in the whole header found it in a name or a value too, so
+        # `sid=insecure123` passed as Secure and a cookie could supply all three
+        # flags out of its own value.
+        pair, *rest = cookie.split(";")
+        name = pair.split("=", 1)[0].strip()
+        attrs = {a.split("=", 1)[0].strip().lower() for a in rest}
         if https and "secure" not in attrs:
             out.append(("cookie-insecure", f"{host}:{name}"))
         if "httponly" not in attrs:

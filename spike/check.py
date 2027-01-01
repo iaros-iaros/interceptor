@@ -2754,6 +2754,33 @@ def units_findings() -> None:
           "; ".join(notes) or f"{len(cases)} rules isolated, dedup by host and host:cookie")
 
 
+def units_cookie_flags() -> None:
+    """A cookie's flags are its attributes -- what follows the first `;`. Looking
+    for "secure" anywhere in the header also found it in a name or a value, so
+    `sid=insecure123` passed as Secure, and a cookie could supply all three flags
+    out of its own value and raise nothing."""
+    import findings
+    from mitmproxy.test import tflow
+
+    def flags(set_cookie):
+        f = tflow.tflow(resp=True)
+        f.request.scheme = "https"
+        f.response.headers["set-cookie"] = set_cookie
+        return sorted(c for c, _k in findings.passive(f) if c.startswith("cookie-"))
+
+    every = ["cookie-insecure", "cookie-no-httponly", "cookie-no-samesite"]
+    cases = {
+        "sid=insecure123; Path=/": every,                      # "secure" in the value
+        "secure_session=abc; Path=/": every,                   # ...and in the name
+        "pref=samesite_httponly_secure; Path=/": every,        # all three, none set
+        "sid=x; Path=/; SECURE; HTTPONLY; SameSite=Lax": [],   # names ignore case
+        "sid=x;Secure;HttpOnly;SameSite=None": [],             # and need no space
+    }
+    notes = [f"{c!r} gave {flags(c)}" for c, want in cases.items() if flags(c) != want]
+    check("a cookie flag is read from the attributes, not from its name or value",
+          not notes, "; ".join(notes) or f"{len(cases)} cookies")
+
+
 async def units_map_local() -> None:
     """Map-local rules (serve a file for a URL) and the anticache toggle, both
     plumbed through to mitmproxy's own options."""
@@ -3273,6 +3300,175 @@ async def units_findings_get() -> None:
           not notes, "; ".join(notes) or "two findings on three flows, none after clear")
 
 
+async def units_findings_unanswered() -> None:
+    """A request that was refused, timed out or dropped still said something: a
+    token in its URL, credentials over plain http. The checks ran only from the
+    response hook, so a flow that never got an answer was never looked at."""
+    import interceptor as I
+    from mitmproxy.test import taddons, tflow
+
+    addon = I.Interceptor()
+    notes = []
+    with taddons.context(addon) as tctx:
+        tctx.configure(addon, hide_noise=False)
+        addon.bridge = _Collect()
+        addon._push_state = lambda: None
+        dead = tflow.tflow(err=True)          # an error, and no response
+        dead.request.scheme = "https"
+        dead.request.host = "a.test"
+        dead.request.path = "/cb?access_token=abc"
+        addon.error(dead)
+        if I.summary(dead)["findings"] != ["secret-in-url"]:
+            notes.append(f"unanswered flow tagged {I.summary(dead)['findings']}")
+        pushed = [m.get("findings") for m in addon.bridge.sent
+                  if m["type"] == "flow" and m["id"] == dead.id]
+        if pushed != [["secret-in-url"]]:
+            notes.append(f"pushed {pushed}")
+        addon.bridge.sent.clear()
+        await addon._on_message({"type": "findings.get"})
+        items = [m["items"] for m in addon.bridge.sent if m["type"] == "findings"]
+        if items != [[{"code": "secret-in-url", "key": "a.test:access_token", "id": dead.id}]]:
+            notes.append(f"listed {items}")
+
+        # Answered, then failed -- the client hung up mid-body. The error hook then
+        # runs on a flow the response hook already read: its findings stay as they were.
+        both = tflow.tflow(resp=True, err=True)
+        both.request.scheme = "https"
+        both.request.host = "b.test"
+        both.response.headers.clear()
+        both.response.headers["content-type"] = "application/json"
+        both.response.headers["x-content-type-options"] = "nosniff"
+        addon.response(both)
+        before = list(both.metadata.get("findings") or [])
+        addon.error(both)
+        if before != ["missing-hsts"] or both.metadata.get("findings") != before:
+            notes.append(f"answered then failed: {before} -> {both.metadata.get('findings')}")
+        addon.store.close()
+    check("a request nobody answered still gets its findings", not notes,
+          "; ".join(notes) or "tagged, pushed and listed; an answered flow keeps its own")
+
+
+async def units_missing_flow() -> None:
+    """A command about a flow the store no longer holds used to get no answer at
+    all: the pane sat on "Loading…" and a script waited out its own timeout. The
+    table can list a row the store has since evicted, so at the cap this is the
+    ordinary case, not an exotic one."""
+    import interceptor as I
+    from mitmproxy.test import taddons, tflow
+
+    addon = I.Interceptor()
+    notes = []
+    with taddons.context(addon) as tctx:
+        tctx.configure(addon, hide_noise=False)
+        addon.bridge = _Collect()
+
+        async def asked(**msg):
+            addon.bridge.sent.clear()
+            await addon._on_message(msg)
+            return list(addon.bridge.sent)
+
+        for msg in ({"type": "body.get", "id": "nope", "which": "request"},
+                    {"type": "frames.get", "id": "nope"},
+                    {"type": "export", "id": "nope", "format": "curl"}):
+            got = await asked(**msg)
+            if [(m["type"], m.get("id"), m.get("gone")) for m in got] != [("error", "nope", True)]:
+                notes.append(f"{msg['type']} on a missing flow pushed {got}")
+
+        kept = tflow.tflow(resp=True)       # stored, and not a socket
+        addon._remember(kept)
+        got = await asked(type="frames.get", id=kept.id)
+        if got != [{"type": "frames", "id": kept.id, "frames": []}]:
+            notes.append(f"frames.get on a flow without frames pushed {got}")
+        got = await asked(type="body.get", id=kept.id, which="request")
+        if [m["type"] for m in got] != ["body"] or not got[0]["detail"]:
+            notes.append(f"body.get on a stored flow pushed {[m['type'] for m in got]}")
+        addon.store.close()
+    check("a command about a flow the store has dropped gets an answer", not notes,
+          "; ".join(notes)
+          or "body.get, frames.get and export say it is gone; no frames is an empty list")
+
+
+def units_gone_row() -> None:
+    """The other half of units_missing_flow: when the server says a flow is gone,
+    the UI drops it -- the row, its pane, its place in the search results -- rather
+    than keeping a ghost that answers every click with "Loading…". An error that
+    merely names a flow (a rejected edit) must not cost that flow its row."""
+    harness = r"""
+      import { readFileSync } from "node:fs";
+      const src = readFileSync("ui/transport.js", "utf8");
+      const i = src.indexOf("function handle(");
+      if (i < 0) throw new Error("missing handle");
+      let depth = 0, end = -1;
+      for (let k = src.indexOf("{", i); k < src.length; k++) {
+        if (src[k] === "{") depth++;
+        else if (src[k] === "}" && --depth === 0) { end = k + 1; break; }
+      }
+      const forgotten = [], notes = [];
+      const searchFlows = new Map([["a", {}], ["b", {}]]);
+      const handle = new Function("forget", "searchFlows", "note", "$",
+        src.slice(i, end) + "; return handle;")(
+        (id) => forgotten.push(id), searchFlows, (m) => notes.push(m),
+        () => ({ classList: { add() {} } }));
+      handle({ type: "error", message: "that flow is no longer in the store", id: "a", gone: true });
+      handle({ type: "error", message: "edit rejected: line 2 is not a header", id: "b" });
+      console.log(JSON.stringify({ forgotten, left: [...searchFlows.keys()], notes: notes.length }));
+    """
+    out = subprocess.run(["node", "--input-type=module", "-e", harness], cwd=ROOT,
+                         capture_output=True, text=True, timeout=60)
+    if out.returncode != 0:
+        return check("the UI drops a row the store no longer holds", False,
+                     f"node failed: {out.stderr.strip()[:200]}")
+    got = json.loads(out.stdout)
+    ok = got == {"forgotten": ["a"], "left": ["b"], "notes": 2}
+    check("the UI drops a row the store no longer holds", ok,
+          "gone: forgotten and out of the search results; a rejected edit keeps its flow"
+          if ok else str(got))
+
+
+def units_google_signin() -> None:
+    """`accounts.google.com` serves "Sign in with Google", which is the application
+    under test whenever an app offers it. The whole host was on the noise list, so
+    with Hide noise on -- the default -- that flow was neither stored nor stoppable.
+    Chrome's own traffic to the host is one poll per launch (measured on an idle
+    about:blank with the launcher's flags), and only that stays hidden."""
+    import interceptor as I
+    from mitmproxy import flowfilter
+    from mitmproxy.test import taddons, tflow
+
+    def mk(url, method):
+        f = tflow.tflow()
+        f.request.url = url
+        f.request.method = method
+        f.request.headers["Host"] = f.request.host
+        return f
+
+    poll = ("https://accounts.google.com/ListAccounts"
+            "?gpsia=1&source=ChromiumBrowser&json=standard&laf=b64bin")
+    cases = {   # url -> is it noise?
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id=x&redirect_uri=y": False,
+        "https://accounts.google.com/v3/signin/identifier?continue=z": False,
+        "https://accounts.google.com/ListAccounts?source=ogb": False,   # Google's own pages
+        "https://accounts-google.com/ListAccounts?source=ChromiumBrowser": False,  # a lookalike
+        poll: True,
+        "https://clients2.google.com/time/1/current": True,
+        "https://fonts.gstatic.com/s/x.woff2": True,
+    }
+    addon = I.Interceptor()
+    notes = []
+    with taddons.context(addon) as tctx:
+        tctx.configure(addon, hide_noise=True)
+        stops = flowfilter.parse(addon._compose())      # what Intercept would hold
+        for url, want_noise in cases.items():
+            f = mk(url, "POST" if url == poll else "GET")
+            if addon._is_noise(f) is not want_noise:
+                notes.append(f"{'shown' if want_noise else 'hidden'}: {url}")
+            if bool(stops(f)) is want_noise:
+                notes.append(f"{'stoppable' if want_noise else 'not stoppable'}: {url}")
+        addon.store.close()
+    check("Google sign-in is captured; only Chrome's own account poll is noise", not notes,
+          "; ".join(notes) or f"{len(cases)} URLs: sign-in shown and stoppable, the poll hidden")
+
+
 async def units_clear_keeps_held() -> None:
     """Clear empties the table. A flow still held is still waiting on a decision,
     so it cannot go with the table: wiping it from the store left a queue entry
@@ -3745,6 +3941,7 @@ async def main() -> int:
     await units_host_predicate()
     units_scope_atoms()
     units_scope_chips()
+    units_google_signin()
     units_repeat_burst()
     units_payloads()
     await units_replay_label()
@@ -3753,7 +3950,9 @@ async def main() -> int:
     await units_faults()
     await units_fault_loaded()
     units_findings()
+    units_cookie_flags()
     await units_findings_get()
+    await units_findings_unanswered()
     await units_map_local()
     units_search()
     units_decoder()
@@ -3765,6 +3964,8 @@ async def main() -> int:
     units_edited_tag()
     await units_annotations()
     await units_clear_keeps_held()
+    await units_missing_flow()
+    units_gone_row()
     await units_reply_routing()
     await units_har_stream()
     await units_har_import()
