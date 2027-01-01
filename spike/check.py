@@ -2754,6 +2754,33 @@ def units_findings() -> None:
           "; ".join(notes) or f"{len(cases)} rules isolated, dedup by host and host:cookie")
 
 
+def units_cookie_flags() -> None:
+    """A cookie's flags are its attributes -- what follows the first `;`. Looking
+    for "secure" anywhere in the header also found it in a name or a value, so
+    `sid=insecure123` passed as Secure, and a cookie could supply all three flags
+    out of its own value and raise nothing."""
+    import findings
+    from mitmproxy.test import tflow
+
+    def flags(set_cookie):
+        f = tflow.tflow(resp=True)
+        f.request.scheme = "https"
+        f.response.headers["set-cookie"] = set_cookie
+        return sorted(c for c, _k in findings.passive(f) if c.startswith("cookie-"))
+
+    every = ["cookie-insecure", "cookie-no-httponly", "cookie-no-samesite"]
+    cases = {
+        "sid=insecure123; Path=/": every,                      # "secure" in the value
+        "secure_session=abc; Path=/": every,                   # ...and in the name
+        "pref=samesite_httponly_secure; Path=/": every,        # all three, none set
+        "sid=x; Path=/; SECURE; HTTPONLY; SameSite=Lax": [],   # names ignore case
+        "sid=x;Secure;HttpOnly;SameSite=None": [],             # and need no space
+    }
+    notes = [f"{c!r} gave {flags(c)}" for c, want in cases.items() if flags(c) != want]
+    check("a cookie flag is read from the attributes, not from its name or value",
+          not notes, "; ".join(notes) or f"{len(cases)} cookies")
+
+
 async def units_map_local() -> None:
     """Map-local rules (serve a file for a URL) and the anticache toggle, both
     plumbed through to mitmproxy's own options."""
@@ -3753,6 +3780,7 @@ async def main() -> int:
     await units_faults()
     await units_fault_loaded()
     units_findings()
+    units_cookie_flags()
     await units_findings_get()
     await units_map_local()
     units_search()
